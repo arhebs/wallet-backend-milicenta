@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id       Int       @id @default(autoincrement())
+  name     String
+  accounts Account[]
+
+  @@map("users")
+}
+
+model Account {
+  id       Int           @id @default(autoincrement())
+  userId   Int           @map("user_id")
+  currency String        @db.Char(3)
+  user     User          @relation(fields: [userId], references: [id])
+  outgoing Transaction[] @relation("from")
+  incoming Transaction[] @relation("to")
+
+  @@map("accounts")
+}
+
+model Transaction {
+  id            Int               @id @default(autoincrement())
+  accountFromId Int?              @map("account_from")
+  accountToId   Int?              @map("account_to")
+  amount        Float
+  status        TransactionStatus
+  parentId      Int?              @map("parent_id")
+  createdAt     DateTime          @map("created_at") @db.Timestamptz(3)
+  accountFrom   Account?          @relation("from", fields: [accountFromId], references: [id])
+  accountTo     Account?          @relation("to", fields: [accountToId], references: [id])
+  parent        Transaction?      @relation("parent", fields: [parentId], references: [id])
+  children      Transaction[]     @relation("parent")
+
+  @@map("transactions")
+}
+
+enum TransactionStatus {
+  HELD
+  COMPLETED
+  FAILED
+
+  @@map("transaction_status")
+}
