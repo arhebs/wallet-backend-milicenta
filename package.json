@@ -1,7 +1,7 @@
 {
-  "name": "template-319",
-  "version": "0.0.1",
-  "description": "",
+  "name": "wallet-backend",
+  "version": "0.1.0",
+  "description": "Wallet backend using NestJS, GraphQL, Prisma and PostgreSQL.",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
@@ -13,8 +13,16 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/main",
-    "lint": "eslint \"src/**/*.ts\" prisma.config.ts --fix"
+    "start:prod": "node dist/main.js",
+    "lint": "eslint \"src/**/*.ts\" prisma.config.ts",
+    "test": "node --test --test-concurrency=1 \"tests/health/*.test.mjs\" \"tests/wallet/money.scalar.test.mjs\" \"tests/wallet/pagination.test.mjs\" \"tests/wallet/retry-policy.test.mjs\" \"tests/wallet/wallet.e2e.test.mjs\"",
+    "pretest": "npm run build",
+    "test:unit": "node --test tests/wallet/money.scalar.test.mjs tests/wallet/pagination.test.mjs tests/wallet/retry-policy.test.mjs",
+    "test:e2e": "node --test \"tests/health/*.test.mjs\" \"tests/wallet/wallet.e2e.test.mjs\"",
+    "test:db": "bash scripts/test-db.sh",
+    "test:all": "npm test && npm run test:db && npm run test:mutation",
+    "test:mutation": "node --test --test-concurrency=1 --test-timeout=300000 tests/mutation/semantics.test.mjs tests/mutation/idempotency.test.mjs tests/mutation/concurrency.test.mjs tests/mutation/transient.test.mjs",
+    "lint:fix": "eslint \"src/**/*.ts\" prisma.config.ts --fix"
   },
   "dependencies": {
     "@apollo/server": "^5.5.3",
@@ -36,6 +44,7 @@
     "@eslint/js": "^9.18.0",
     "@nestjs/cli": "^12.0.15",
     "@nestjs/schematics": "^12.0.17",
+    "@types/express": "^5.0.6",
     "@types/node": "^24.0.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
@@ -45,6 +54,10 @@
     "prisma": "^7.10.1",
     "source-map-support": "^0.5.21",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "postgres": "^3.4.7"
+  },
+  "overrides": {
+    "@graphql-tools/utils": "12.1.0"
   }
 }

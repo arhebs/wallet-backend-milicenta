@@ -1,5 +1,46 @@
-/dist
+# Dependencies
 /node_modules
-/src/generated
+
+# Build output
+/dist
+/dist-*
 *.tsbuildinfo
+
+# Generated Prisma client — produced by `prisma generate`
+/src/generated
+
+# Test output
+/coverage
+/.nyc_output
+*.lcov
+
+# Environment files. `.env.example` is intentionally tracked.
 .env
+.env.*
+!.env.example
+
+# Local logs
+*.log
+npm-debug.log*
+yarn-error.log*
+/logs
+
+# Editor and IDE metadata
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.iml
+*.swp
+*.swo
+*~
+
+# Operating system artifacts
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+desktop.ini
+
+# Local runtime artefacts
+/tmp
+.cache

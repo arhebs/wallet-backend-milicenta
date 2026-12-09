@@ -5,22 +5,27 @@ description: Target architecture of this project. Use when planning or scaffoldi
 
 # Architecture
 
-- The team builds every backend as Nest microservices, so the wallet uses
-  the same layout as the rest of our services and can be operated the same
-  way: Nest monorepo mode (`"monorepo": true` in `nest-cli.json`), apps under
-  `apps/`, shared code under `libs/`.
-  - `apps/wallet-gateway` exposes the public GraphQL API and owns no data;
-    it talks to the services over the Nest TCP transport (`ClientProxy`,
-    `@MessagePattern`).
-  - `apps/wallet-ledger-service` (users, accounts, transactions, deposit,
-    withdrawal and transfer) and `apps/wallet-stats-service` (monthly
-    stats).
-  - `libs/wallet-contracts` holds the message patterns and DTOs shared
-    between them; patterns are prefixed `wallet.` (`wallet.user.get`,
-    `wallet.transfer.create`).
-- Every module uses CQRS through `@nestjs/cqrs`, read-only ones included:
-  resolvers and controllers dispatch through `QueryBus`/`CommandBus`, with one
-  handler per file under `queries/` and `commands/`. All our services look
-  the same this way, and new operations can be added later without
-  restructuring.
-- Money rules (amounts, locking, caching) are in the `wallet` skill.
+- This is **one NestJS application**, a modular monolith, deployed as two
+  identical stateless replicas behind nginx. There is no service split: a
+  single process serves the GraphQL schema and owns the whole wallet domain.
+  - Modules live under `src/<area>/`. The implemented set is `wallet/`
+    (read service, mutation service, repositories, domain rules, models),
+    `health/`, `prisma/` and `common/` (instance id middleware, the Money
+    scalar). A module owns its resolvers, services and models; cross-module
+    access goes through the exported provider, not through a shared "utils"
+    grab bag. The wallet domain stayed in one module on purpose: splitting
+    users/accounts/transactions/stats apart would have put the locking and
+    balance protocol across module boundaries for no benefit.
+  - `PrismaModule` is `@Global()` and exposes the single `PrismaService`.
+    Every module that touches the database injects it.
+- Do **not** introduce microservices, the Nest TCP transport, `@nestjs/cqrs`,
+  a message broker, Redis, Kubernetes manifests or Helm charts. One process,
+  one database, two replicas. Adding a service split would make the
+  cross-account work in `wallet` harder to keep correct, and the assessment
+  does not need it.
+- `resolvers` stay thin: they translate GraphQL arguments into calls on a
+  service and return its result. Business rules (money, balances, month
+  bucketing) belong in services, not in resolvers or in Prisma calls inlined
+  into a resolver.
+- Money rules live in the `wallet` skill. Read it before touching anything
+  that reads or writes an amount.

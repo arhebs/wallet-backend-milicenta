@@ -1,32 +1,122 @@
+# Wallet backend deployment topology
+#
+#   GraphQL client
+#        |
+#   nginx  :3000  (host port, HTTP_PORT)
+#        |
+#        +-- app replica 1  (same image)
+#        +-- app replica 2  (same image)
+#                 |
+#           PostgreSQL  (shared, persistent named volume)
+#
+# A one-shot `migrate` service applies pending Prisma migrations before either
+# application replica is allowed to start. It runs on every `compose up`;
+# Prisma records what it has applied in `_prisma_migrations`, so a later run
+# applies only what is genuinely pending.
+#
+# The values below are development-only defaults for local startup. A real
+# deployment must supply its own credentials through the environment or a
+# secret store; never run these defaults outside a local machine.
+
+name: wallet
+
 services:
   db:
-    image: postgres:19
+    image: postgres:18.7-alpine
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-wallet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wallet}
+      POSTGRES_DB: ${POSTGRES_DB:-wallet}
+      # PostgreSQL 18 and later keep the cluster under a major-versioned
+      # directory, so the volume is mounted at the parent, not at PGDATA.
+      PGDATA: /var/lib/postgresql/18/docker
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
 
-  app:
-    build: .
+  # One-shot: applies pending migrations and exits 0. Every application
+  # replica waits for this container to reach a successful exit.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: wallet-backend-migrate:local
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wallet}:${POSTGRES_PASSWORD:-wallet}@db:5432/${POSTGRES_DB:-wallet}?schema=public
     depends_on:
       db:
         condition: service_healthy
+    restart: 'no'
+
+  app:
+    build:
+      context: .
+      target: runtime
+    image: wallet-backend-app:local
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      # Schema introspection and the embedded Sandbox landing page, both on or
+      # both off. ON here because this is a local assessment stack published on
+      # loopback, and a reviewer needs to explore the API. A real deployment
+      # must leave it unset: this API is unauthenticated, and a schema dump is
+      # free reconnaissance.
+      GRAPHQL_INTROSPECTION: 'true'
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wallet}:${POSTGRES_PASSWORD:-wallet}@db:5432/${POSTGRES_DB:-wallet}?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Exactly two replicas by default, with no `--scale` flag required.
+    # No container_name and no published host port: Compose assigns each
+    # replica its own name and IP, and nginx reaches them through Docker DNS.
+    deploy:
+      replicas: 2
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 17s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    stop_grace_period: 20s
+    expose:
+      - '3000'
 
   nginx:
-    image: nginx:alpine
+    image: nginx:1.30.8-alpine3.24
+    ports:
+      # Bound to LOOPBACK by default. This API performs financial mutations on
+      # arbitrary accounts and has no authentication, so publishing it on every
+      # interface would put an unauthenticated write endpoint on the local
+      # network (and on a cloud host, on the internet). Override the bind
+      # address explicitly when a container or another machine must reach it:
+      #
+      #   HTTP_BIND=0.0.0.0 HTTP_PORT=3000 docker compose up
+      - '${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-3000}:80'
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
-    ports:
-      - "3000:80"
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1/nginx-health || exit 1']
+      interval: 17s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
 
 volumes:
   db-data:

@@ -9,7 +9,10 @@ datasource db {
 
 model User {
   id       Int       @id @default(autoincrement())
-  name     String
+  // Unique but CASE-SENSITIVE, which is PostgreSQL's default for text. The seed
+  // deliberately contains both "Alice" and "alice"; a case-insensitive
+  // uniqueness rule would reject it.
+  name     String    @unique
   accounts Account[]
 
   @@map("users")
@@ -23,6 +26,8 @@ model Account {
   outgoing Transaction[] @relation("from")
   incoming Transaction[] @relation("to")
 
+  // Accounts of one user, returned in id order.
+  @@index([userId, id])
   @@map("accounts")
 }
 
@@ -30,15 +35,26 @@ model Transaction {
   id            Int               @id @default(autoincrement())
   accountFromId Int?              @map("account_from")
   accountToId   Int?              @map("account_to")
-  amount        Float
+  amount        Decimal           @db.Decimal(18, 2)
   status        TransactionStatus
   parentId      Int?              @map("parent_id")
-  createdAt     DateTime          @map("created_at") @db.Timestamptz(3)
+  // The database owns the timestamp, so a ledger row written by any client
+  // carries a server clock reading rather than a caller's.
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   accountFrom   Account?          @relation("from", fields: [accountFromId], references: [id])
   accountTo     Account?          @relation("to", fields: [accountToId], references: [id])
   parent        Transaction?      @relation("parent", fields: [parentId], references: [id])
   children      Transaction[]     @relation("parent")
+  walletOperation WalletOperation?
 
+  // Outgoing side of one account's history, ordered by (created_at, id).
+  @@index([accountFromId, createdAt, id])
+  // Incoming side of one account's history, ordered by (created_at, id).
+  @@index([accountToId, createdAt, id])
+  // Hold settlement: "does this held row have a COMPLETED/FAILED child?"
+  @@index([parentId, status])
+  // Monthly statistics scan: completed rows within a time window.
+  @@index([status, createdAt])
   @@map("transactions")
 }
 
@@ -48,4 +64,46 @@ enum TransactionStatus {
   FAILED
 
   @@map("transaction_status")
+}
+
+/// The three financial operations this service can perform. The value is part
+/// of a request's identity, so one idempotency key cannot mean a deposit on one
+/// call and a transfer on another.
+enum WalletOperationType {
+  DEPOSIT
+  WITHDRAW
+  TRANSFER
+
+  @@map("wallet_operation_type")
+}
+
+/// Durable idempotency.
+///
+/// One row per accepted key. It is written in the SAME transaction as the
+/// ledger row it describes, so a committed row always points at a transaction
+/// that exists and a rolled-back attempt leaves nothing behind. `transaction_id`
+/// is nullable in the schema only because Prisma cannot express "set later in
+/// the same transaction"; the application never commits a row with a null id.
+/// The `wallet_operations_completion_complete` CHECK enforces that pairing at
+/// the database level so a manual write cannot create a half-record either.
+///
+/// `fingerprint` is the canonical request identity: operation type, both
+/// account ids and the two-decimal amount. It is what distinguishes a replay
+/// (same fingerprint, return the original) from a conflict (same key, different
+/// fingerprint).
+///
+/// `currency` is the currency the operation actually moved, captured from the
+/// locked account rows when the claim is completed. It is stored here rather
+/// than re-derived from `accounts` on replay, so an idempotent retry returns
+/// the original operation even if account metadata ever changes.
+model WalletOperation {
+  key           String              @id
+  operationType WalletOperationType @map("operation_type")
+  fingerprint   String
+  transactionId Int?                @unique @map("transaction_id")
+  currency      String?             @db.Char(3)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  transaction   Transaction?        @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@map("wallet_operations")
 }

@@ -1,0 +1,39 @@
+# Version control and editor metadata
+.git
+.gitignore
+.github
+.vscode
+.idea
+*.swp
+*.swo
+.DS_Store
+
+# Installed and generated locally — the image installs and generates its own
+node_modules
+src/generated
+dist
+coverage
+*.tsbuildinfo
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local logs and runtime artefacts
+*.log
+logs
+npm-debug.log*
+tmp
+temp
+
+# Documentation and tooling that the build does not read
+.claude
+README.md
+DECISIONS.md
+AGENTS.md
+CLAUDE.md
+Makefile
+docker-compose.yml
+Dockerfile
+.dockerignore

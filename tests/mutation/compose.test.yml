@@ -1,0 +1,107 @@
+# A disposable stack for mutation and concurrency tests.
+#
+# WHY NOT THE WORKING docker-compose.yml
+#   The working stack holds the seeded development database, and a concurrency
+#   test writes rows by design. This file is a separate Compose project with its
+#   own tmpfs-backed database, so nothing here can touch wallet_db-data.
+#
+# WHY TWO NAMED APP SERVICES INSTEAD OF replicas: 2
+#   A test that sends one request to each replica must be able to ADDRESS each
+#   one. Compose's replicated service has one name and one round-robin, so a
+#   test could not prove which process served a request. Two services from the
+#   same image are still two independent processes sharing one database, which
+#   is exactly the production topology, and each is published on its own
+#   loopback port for the test to hit directly.
+#
+# No nginx here: proxy behaviour is covered by the main suite against the
+# working stack. What this stack exists to prove is cross-process correctness.
+name: wallet-mut
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: wallet
+      POSTGRES_DB: wallet
+      PGDATA: /var/lib/postgresql/18/docker
+    # tmpfs, not a named volume: this database is disposable by construction and
+    # a ramdisk makes twenty concurrent transactions noticeably quicker.
+    tmpfs:
+      - /var/lib/postgresql
+    ports:
+      - '127.0.0.1:${DB_PORT:?}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U wallet -d wallet']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  migrate:
+    build:
+      context: ../..
+      target: migrate
+    image: wallet-mut-migrate:local
+    environment:
+      DATABASE_URL: postgresql://wallet:wallet@db:5432/wallet?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  app-a:
+    build:
+      context: ../..
+      target: runtime
+    image: wallet-mut-app:local
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgresql://wallet:wallet@db:5432/wallet?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '127.0.0.1:${APP_PORT_A:?}:3000'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: 'no'
+
+  app-b:
+    build:
+      context: ../..
+      target: runtime
+    image: wallet-mut-app:local
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgresql://wallet:wallet@db:5432/wallet?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '127.0.0.1:${APP_PORT_B:?}:3000'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: 'no'
